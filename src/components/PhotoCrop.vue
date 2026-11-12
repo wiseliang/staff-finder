@@ -1,0 +1,22 @@
+<script setup>
+import{ref,onMounted}from'vue';
+const props=defineProps({src:String,filename:String});const emit=defineEmits(['apply']);
+const canvas=ref(null),selection=ref(null),ready=ref(false),saving=ref(false),error=ref('');
+let image,start=null,mode='draw',before=null;
+function paint(){const c=canvas.value;if(!c||!image)return;const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const r=selection.value;ctx.fillStyle='rgba(12,31,51,.48)';ctx.fillRect(0,0,c.width,c.height);if(r){ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.width,r.height);ctx.clip();ctx.drawImage(image,0,0,c.width,c.height);ctx.restore();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.strokeRect(r.x,r.y,r.width,r.height);}}
+function point(e){const c=canvas.value,b=c.getBoundingClientRect();return{x:Math.max(0,Math.min(c.width,(e.clientX-b.left)*c.width/b.width)),y:Math.max(0,Math.min(c.height,(e.clientY-b.top)*c.height/b.height))};}
+function down(e){if(!ready.value||saving.value)return;e.preventDefault();const p=point(e),r=selection.value;mode=r&&p.x>r.x&&p.x<r.x+r.width&&p.y>r.y&&p.y<r.y+r.height?'move':'draw';before=r?{...r}:null;start=p;if(mode==='draw')selection.value=null;canvas.value.setPointerCapture(e.pointerId);paint();}
+function move(e){if(!start)return;e.preventDefault();const p=point(e),c=canvas.value;if(mode==='move'){selection.value={...before,x:Math.max(0,Math.min(c.width-before.width,before.x+p.x-start.x)),y:Math.max(0,Math.min(c.height-before.height,before.y+p.y-start.y))};}else{selection.value={x:Math.min(start.x,p.x),y:Math.min(start.y,p.y),width:Math.abs(p.x-start.x),height:Math.abs(p.y-start.y)};}paint();}
+function up(e){if(!start)return;move(e);start=null;if(selection.value&&(selection.value.width<10||selection.value.height<10))selection.value=null;paint();}
+function reset(){selection.value=null;error.value='';paint();}
+function keyboard(e){if(!selection.value)return;const step=e.shiftKey?10:2,c=canvas.value,r=selection.value;if(e.key==='ArrowLeft')r.x=Math.max(0,r.x-step);else if(e.key==='ArrowRight')r.x=Math.min(c.width-r.width,r.x+step);else if(e.key==='ArrowUp')r.y=Math.max(0,r.y-step);else if(e.key==='ArrowDown')r.y=Math.min(c.height-r.height,r.y+step);else return;e.preventDefault();paint();}
+function central(){const c=canvas.value;selection.value={x:c.width*.25,y:c.height*.2,width:c.width*.5,height:c.height*.6};paint();}
+async function apply(){
+ if(!selection.value||!ready.value)return;saving.value=true;error.value='';
+ try{const r=selection.value,c=canvas.value,sx=image.naturalWidth/c.width,sy=image.naturalHeight/c.height,width=Math.round(r.width*sx),height=Math.round(r.height*sy);if(width<64||height<64)throw new Error('框选范围太小，请包含完整头部并保留少量边缘');
+ const scale=Math.min(1,1280/Math.max(width,height)),out=document.createElement('canvas');out.width=Math.round(width*scale);out.height=Math.round(height*scale);out.getContext('2d').drawImage(image,Math.round(r.x*sx),Math.round(r.y*sy),width,height,0,0,out.width,out.height);const blob=await new Promise((resolve,reject)=>out.toBlob(b=>b?resolve(b):reject(new Error('框选处理失败，请重试')),'image/jpeg',.9));emit('apply',new File([blob],(props.filename||'照片').replace(/\.[^.]*$/,'')+'-框选.jpg',{type:'image/jpeg'}));out.width=1;out.height=1;
+ }catch(e){error.value=e.message;}finally{saving.value=false;}
+}
+onMounted(async()=>{try{image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(new Error('照片无法读取，请重新选择'));image.src=props.src;});const scale=Math.min(1,1000/Math.max(image.naturalWidth,image.naturalHeight));canvas.value.width=Math.round(image.naturalWidth*scale);canvas.value.height=Math.round(image.naturalHeight*scale);ready.value=true;paint();}catch(e){error.value=e.message;}});
+</script>
+<template><div class="crop-panel"><p class="muted">拖动框选要查询的一人的完整头部，保留少量边缘，避开旁边的人脸。选好后可拖动框内调整位置。</p><canvas ref="canvas" class="crop-canvas" tabindex="0" aria-label="照片框选区域" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="()=>{start=null}" @keydown="keyboard"></canvas><div class="crop-tools"><button class="secondary compact" :disabled="!ready||saving" @click="central">建立中央选框</button><button class="text-button" :disabled="!ready||saving" @click="reset">重新框选</button></div><p class="fine">支持手指或鼠标拖动；建立选框后也可用方向键微调。框选在本机完成，确认后仍会压缩上传。</p><p v-if="error" class="alert error" role="alert">{{error}}</p><button class="primary full-width" :disabled="!selection||saving||!ready" @click="apply">{{saving?'正在处理…':'使用框选区域'}}</button></div></template>

@@ -1,0 +1,24 @@
+[Unit]
+Description=Internal staff photo finder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=staff-finder
+Group=staff-finder
+WorkingDirectory=/opt/staff-finder
+ExecStart=/usr/bin/node --env-file=/opt/staff-finder/.env /opt/staff-finder/server/index.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/staff-finder/data
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

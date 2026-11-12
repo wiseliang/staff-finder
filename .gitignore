@@ -1,0 +1,25 @@
+# Dependencies and generated bundles
+node_modules/
+dist/
+dist-*/
+coverage/
+
+# Local runtime configuration; only the empty template is versioned
+.env
+.env.*
+!.env.example
+
+# Personnel data and local diagnostics
+data/
+.qa/
+test-results/
+playwright-report/
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.pem
+*.key
+*.p12
+.DS_Store

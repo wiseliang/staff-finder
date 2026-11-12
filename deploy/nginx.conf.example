@@ -1,0 +1,11 @@
+# 合并进已有 HTTPS server 块，不要覆盖现有网站配置。
+# HTTPS 证书与域名由现有运维方式配置；不要仅用公网 HTTP 传输照片。
+location / {
+    proxy_pass http://127.0.0.1:3086;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 16m;
+    proxy_read_timeout 120s;
+    proxy_connect_timeout 5s;
+}
