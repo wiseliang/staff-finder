@@ -54,10 +54,9 @@ export function federation({app,db,env,transaction,signIn,getLibrary,personValue
   if(!Number.isSafeInteger(revision)||revision<1||!Array.isArray(studentIds)||studentIds.length>10000||new Set(studentIds).size!==studentIds.length||studentIds.some(id=>typeof id!=='string'||!/^\d{8,16}$/.test(id)))throw fail('同步范围无效');
   if(revision<m.scope_revision)throw fail('同步范围版本已变化',409);
   if(revision===m.scope_revision&&JSON.stringify([...studentIds].sort())!==JSON.stringify(JSON.parse(m.scope_ids).sort()))throw fail('相同版本不能更换范围',409);
-  const allowed=new Set(studentIds),removed=db.prepare('SELECT * FROM external_members WHERE identity_id=?').all(m.id).filter(x=>!allowed.has(x.student_id));
+  const allowed=new Set(studentIds),removed=db.prepare('SELECT * FROM external_members WHERE identity_id=?').all(m.id).filter(x=>!allowed.has(x.student_id)&&db.prepare('SELECT status FROM people WHERE id=?').get(x.person_id)?.status!=='disabled');
   transaction(()=>{db.prepare('UPDATE external_identities SET scope_revision=?,scope_ids=? WHERE id=?').run(revision,JSON.stringify(studentIds),m.id);for(const row of removed){db.prepare('UPDATE external_members SET allowed=0 WHERE person_id=?').run(row.person_id);setState(row.person_id,'cleanup');}});
-  let cleanupPending=0;for(const row of removed){try{await removeFromCloud(row.person_id);setState(row.person_id,'disabled');}catch{cleanupPending++;}}
-  res.json({removed:removed.length,cleanupPending});
+  res.json({removed:removed.length,cleanupPending:removed.length});
  }));
  router.post('/members',write(async(req,res)=>{
   const m=identity(req),{revision,studentId,values,photo,consentRef}=req.body;
