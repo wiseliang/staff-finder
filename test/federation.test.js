@@ -37,4 +37,8 @@ test('school federation isolation, idempotency, revoke-first cleanup and protect
  const found=await search();assert.equal(found.status,400,'no active scope after local revoke despite cloud error');
  assert.equal((await call('/internal/v1/school/members',member)).status,409,'old job cannot restore membership');
  assert.equal((await call(scope,{revision:1,studentIds:['0012345678']})).status,409);
+ const cleanup=await call('/internal/v1/school/cleanup',{revision:2});assert.equal(cleanup.status,200);assert.equal((await cleanup.json()).cleanupPending,1);
+ deletesFail=false;const done=await call('/internal/v1/school/cleanup',{revision:2});assert.equal((await done.json()).cleanupPending,0);assert.equal(db.prepare('SELECT status FROM people WHERE id=?').get(p.id).status,'disabled');
+ const revokedAgain=await call('/internal/v1/school/revoke',{revision:3,studentIds:['0012345678']});assert.equal(revokedAgain.status,200);assert.equal((await revokedAgain.json()).cleanupPending,0);
+
 });

@@ -58,6 +58,23 @@ export function federation({app,db,env,transaction,signIn,getLibrary,personValue
   transaction(()=>{db.prepare('UPDATE external_identities SET scope_revision=?,scope_ids=? WHERE id=?').run(revision,JSON.stringify(studentIds),m.id);for(const row of removed){db.prepare('UPDATE external_members SET allowed=0 WHERE person_id=?').run(row.person_id);setState(row.person_id,'cleanup');}});
   res.json({removed:removed.length,cleanupPending:removed.length});
  }));
+ router.post('/revoke',write(async(req,res)=>{
+  const m=identity(req),{revision,studentIds}=req.body;
+  if(!Number.isSafeInteger(revision)||revision<m.scope_revision||!Array.isArray(studentIds)||studentIds.length>1000||studentIds.some(id=>typeof id!=='string'||!/^\d{8,16}$/.test(id)))throw fail('撤销范围无效',409);
+  const removed=db.prepare('SELECT * FROM external_members WHERE identity_id=?').all(m.id).filter(x=>studentIds.includes(x.student_id)&&db.prepare('SELECT status FROM people WHERE id=?').get(x.person_id)?.status!=='disabled');
+  transaction(()=>{
+   db.prepare('UPDATE external_identities SET scope_revision=?,scope_ids=? WHERE id=?').run(revision,JSON.stringify(JSON.parse(m.scope_ids).filter(id=>!studentIds.includes(id))),m.id);
+   for(const r of removed){db.prepare('UPDATE external_members SET allowed=0 WHERE person_id=?').run(r.person_id);setState(r.person_id,'cleanup');}
+  });
+  res.json({removed:removed.length,cleanupPending:removed.length});
+ }));
+ // Cloud cleanup never delays the local permission change and is bounded per request.
+ router.post('/cleanup',write(async(req,res)=>{
+  const m=identity(req);if(req.body.revision!==m.scope_revision)throw fail('范围版本已变化',409);
+  const rows=db.prepare("SELECT e.person_id FROM external_members e JOIN people p ON p.id=e.person_id WHERE e.identity_id=? AND e.allowed=0 AND p.status='cleanup'").all(m.id);
+  let cleaned=0;for(const r of rows.slice(0,3)){try{await removeFromCloud(r.person_id);setState(r.person_id,'disabled');cleaned++;}catch{}}
+  res.json({cleanupPending:rows.length-cleaned,cleaned});
+ }));
  router.post('/members',write(async(req,res)=>{
   const m=identity(req),{revision,studentId,values,photo,consentRef}=req.body;
   if(revision!==m.scope_revision||!JSON.parse(m.scope_ids).includes(studentId))throw fail('该生不在本次已授权同步范围',409);
