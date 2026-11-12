@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
 const fail=(s,status=400)=>Object.assign(new Error(s),{status});
 export const hashPassword=password=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(password,salt,32).toString('hex');};
-export function verifyPassword(password,stored){if(typeof password!=='string'||password.length>128)return false;const[salt,hex]=stored.split(':');return timingSafeEqual(scryptSync(password,salt,32),Buffer.from(hex,'hex'));}
+export function verifyPassword(password,stored){if(typeof password!=='string'||password.length>128||!/^([a-f0-9]{32}):([a-f0-9]{64})$/.test(stored||''))return false;const[salt,hex]=stored.split(':');return timingSafeEqual(scryptSync(password,salt,32),Buffer.from(hex,'hex'));}
 export function accountSystem({app,db,env,publicPath,createLibraries}){
  db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,display_name TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at INTEGER NOT NULL);
@@ -58,5 +58,5 @@ export function accountSystem({app,db,env,publicPath,createLibraries}){
   db.prepare('UPDATE users SET status=?,role=?,display_name=?,password_hash=? WHERE id=?').run(status,role,displayName.trim(),password?hashPassword(password):u.password_hash,u.id);
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);res.json({ok:true});
  });
- return {root,admin,publicUser};
+ return {root,admin,publicUser,signIn};
 }
