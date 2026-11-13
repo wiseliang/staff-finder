@@ -23,3 +23,13 @@ playwright-report/
 *.key
 *.p12
 .DS_Store
+
+# Android build outputs, SDK paths and signing material
+android/.gradle/
+android/local.properties
+android/**/build/
+*.jks
+*.keystore
+*.pfx
+*.apk
+*.aab

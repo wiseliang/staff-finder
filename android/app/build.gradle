@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'cloud.wiseliang.stafffinder'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'cloud.wiseliang.stafffinder'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (System.getenv('STAFF_ANDROID_KEYSTORE')) {
+                storeFile file(System.getenv('STAFF_ANDROID_KEYSTORE'))
+                storePassword System.getenv('STAFF_ANDROID_STORE_PASSWORD')
+                keyAlias System.getenv('STAFF_ANDROID_KEY_ALIAS') ?: 'stafffinder'
+                keyPassword System.getenv('STAFF_ANDROID_KEY_PASSWORD') ?: System.getenv('STAFF_ANDROID_STORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('STAFF_ANDROID_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
+dependencies { testImplementation 'junit:junit:4.13.2' }

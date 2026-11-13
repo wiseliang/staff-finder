@@ -91,6 +91,16 @@ async function remove(p){if(!window.confirm(`删除${p.name}的人员资料、�
 async function retryCleanup(p){await run(async()=>{await api('/people/'+p.id+'/disable',{method:'POST'});notice.value='云端已清理，人员已停用';});await safeRefresh();}
 async function checkConnection(){await run(async()=>{try{connection.value=await api('/admin/service-check');notice.value=connection.value.initialized?'腾讯云连接正常，人员库可以访问':'腾讯云连接正常，首次录入时自动建立独立人脸库';}catch(e){connection.value={connected:false,checkedAt:new Date().toISOString()};throw e;}});}
 async function exportDirectory(){await run(async()=>{const r=await fetch(base+'api/people/export.csv?libraryId='+encodeURIComponent(libraryId.value),{signal:AbortSignal.timeout(30000)});if(!r.ok){const d=await r.json();if(r.status===401)user.value=null;throw new Error(d.error||'导出失败');}const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=(currentLibrary.value?.name||'人员')+'名册.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.value='已导出当前库名册，不包含照片';});}
+function androidBack(){
+  if(busy.value||importing.value){notice.value='正在处理请求，请等待完成或暂停导入后再返回';return true;}
+  const modals=document.querySelectorAll('[role="dialog"]'),modal=modals[modals.length-1];
+  if(modal){const close=modal.querySelector('button.close');if(close&&!close.disabled)close.click();return true;}
+  if(tab.value==='import'){tab.value='people';return true;}
+  if(tab.value!=='search'){tab.value='search';return true;}
+  return false;
+}
+onMounted(()=>{window.__staffFinderAndroidBack=androidBack;});
+onBeforeUnmount(()=>{if(window.__staffFinderAndroidBack===androidBack)delete window.__staffFinderAndroidBack;});
 onMounted(async()=>{try{user.value=await api('/me');await loadWorkspace();}catch(e){if(user.value)error.value=e.message;}finally{checking.value=false;}});
 onBeforeUnmount(()=>{if(preview.value)URL.revokeObjectURL(preview.value);if(originalPreview.value)URL.revokeObjectURL(originalPreview.value);resetSelectedPhotos();});
 </script>

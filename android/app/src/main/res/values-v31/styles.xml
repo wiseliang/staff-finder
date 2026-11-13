@@ -1,0 +1,1 @@
+<resources><style name="AppTheme" parent="BaseAppTheme"><item name="android:windowSplashScreenBackground">#173B32</item><item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_scan</item><item name="android:windowSplashScreenIconBackgroundColor">#173B32</item></style></resources>
