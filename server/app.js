@@ -10,6 +10,7 @@ import { serverImportSource } from './server-import.js';
 import { registerImportJobs } from './import-jobs.js';
 import { quotaReader } from './quota.js';
 import { accountSystem } from './accounts.js';
+import { federation } from './federation.js';
 import { defaultModules, validateFields } from './catalog.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -62,6 +63,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     next();
   });
   app.use('/api/import-jobs',express.json({limit:'5mb'}));
+  app.use('/internal/v1/school',express.json({limit:'8mb'}));
   app.use(express.json({limit:'16kb'}));
   db.exec(`CREATE TABLE IF NOT EXISTS modules(id TEXT PRIMARY KEY,name TEXT NOT NULL,fields TEXT NOT NULL,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY,module_id TEXT NOT NULL,name TEXT NOT NULL,owner_id TEXT NOT NULL,group_id TEXT UNIQUE NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,is_default INTEGER NOT NULL DEFAULT 0);
@@ -75,7 +77,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
       }
     }
   }
-  const {root,admin}=accountSystem({app,db,env,publicPath,createLibraries});
+  const {root,admin,signIn}=accountSystem({app,db,env,publicPath,createLibraries});
   if(!db.prepare("SELECT id FROM libraries WHERE id='legacy_employees'").get())db.prepare('INSERT INTO libraries VALUES(?,?,?,?,?,?,?,1)').run('legacy_employees','employees','员工库',root.id,provider.group||env.TENCENT_GROUP_ID||'staff_finder_v1','uninitialized',now());
   createLibraries(root.id);
   if(!db.prepare('PRAGMA table_info(people)').all().some(c=>c.name==='library_id')){
@@ -87,14 +89,17 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     });
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS people_library_number ON people(library_id,employee_no) WHERE employee_no<>''; CREATE INDEX IF NOT EXISTS people_library ON people(library_id);");
+  db.exec("CREATE TABLE IF NOT EXISTS external_identities(id TEXT PRIMARY KEY,issuer TEXT NOT NULL,subject TEXT NOT NULL,user_id TEXT NOT NULL,library_id TEXT NOT NULL,scope_revision INTEGER NOT NULL DEFAULT 0,scope_ids TEXT NOT NULL DEFAULT '[]',UNIQUE(issuer,subject));");
   const publicModule=m=>({id:m.id,name:m.name,fields:JSON.parse(m.fields)});
   function getLibrary(req,id,mode='read'){
     if(!id){createLibraries(req.session.id);id=db.prepare("SELECT id FROM libraries WHERE owner_id=? AND module_id='employees' AND is_default=1").get(req.session.id)?.id;}
     const l=db.prepare('SELECT l.*,m.name AS module_name,m.fields,u.username,u.display_name FROM libraries l JOIN modules m ON l.module_id=m.id JOIN users u ON l.owner_id=u.id WHERE l.id=?').get(id);
     const share=l&&db.prepare('SELECT permission FROM library_shares WHERE library_id=? AND user_id=?').get(id,req.session.id)?.permission;
     const own=l&&(l.owner_id===req.session.id||req.session.role==='admin');
+    if(mode!=='read'&&!req.bridgeWrite&&db.prepare('SELECT 1 FROM external_identities WHERE library_id=?').get(id))throw fail('该库由学校同步管理，请在学工助手维护授权和来源',403);
     if(!l||(!own&&!share)||(mode==='write'&&!own&&share!=='write')||(mode==='owner'&&!own))throw fail('人脸库不存在或没有相应权限',404);
-    return {...l,canWrite:own||share==='write',canDelete:!!own,shared:l.owner_id!==req.session.id,fields:JSON.parse(l.fields)};
+    const managed=!!db.prepare('SELECT 1 FROM external_identities WHERE library_id=?').get(l.id);
+    return {...l,canWrite:(!managed||!!req.bridgeWrite)&&(own||share==='write'),canDelete:!managed&&!!own,shared:l.owner_id!==req.session.id,fields:JSON.parse(l.fields)};
   }
   const libraryFor=req=>getLibrary(req,req.query.libraryId||req.body?.libraryId);
   function accessibleLibraries(req){
@@ -114,7 +119,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     catch(e){if(e.code!=='InvalidParameterValue.GroupIdNotExist'&&!String(e.code||'').startsWith('ResourceNotFound.')){db.prepare("UPDATE libraries SET state='error' WHERE id=?").run(l.id);throw e;}await provider.call('CreateGroup',{GroupId:l.group_id,GroupName:l.module_name+'-'+l.id.slice(-12),FaceModelVersion:'3.0'});}
     db.prepare("UPDATE libraries SET state='ready' WHERE id=?").run(l.id);
   }
-  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.3.0'}));
+  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.0'}));
   app.get('/api/modules',(req,res)=>res.json(db.prepare('SELECT * FROM modules ORDER BY created_at,id').all().map(publicModule)));
   app.post('/api/modules',admin,(req,res)=>{
     const {name,fields}=req.body;if(typeof name!=='string'||!name.trim()||name.length>30)throw fail('模块名称需要1～30个字');
@@ -265,6 +270,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     try{const result=await syncPerson(id);audit(req.session.username,'create',id);return{id,...result};}
     catch(e){audit(req.session.username,'enroll_pending',id);e.message+='；资料已保留，请打开原记录处理，无需重复新增。';e.existing=publicPerson(db.prepare('SELECT * FROM people WHERE id=?').get(id));throw e;}
   }
+  federation({app,db,env,transaction,signIn,getLibrary,personValues,readPhotos,createRecord,syncPerson,savePhoto,setState,removeFromCloud,write,publicPerson});
   registerImportJobs({app,db,getLibrary,getPerson,publicPerson,personValues,readPhotos,createRecord,syncPerson,upload,write,transaction,admin,serverSource:serverImportSource({roots:env.SERVER_IMPORT_ROOTS?env.SERVER_IMPORT_ROOTS.split(path.delimiter).filter(Boolean):[path.resolve(dataDir),path.resolve(process.cwd(),'../data')]})});
   app.patch('/api/people/:id',write(async(req,res)=>{
     const p=getPerson(req.params.id,req),l=getLibrary(req,p.library_id,'write'),v=personValues(l,req.body,p);
