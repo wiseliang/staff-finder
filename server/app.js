@@ -119,7 +119,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     catch(e){if(e.code!=='InvalidParameterValue.GroupIdNotExist'&&!String(e.code||'').startsWith('ResourceNotFound.')){db.prepare("UPDATE libraries SET state='error' WHERE id=?").run(l.id);throw e;}await provider.call('CreateGroup',{GroupId:l.group_id,GroupName:l.module_name+'-'+l.id.slice(-12),FaceModelVersion:'3.0'});}
     db.prepare("UPDATE libraries SET state='ready' WHERE id=?").run(l.id);
   }
-  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.2'}));
+  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.3'}));
   app.get('/api/modules',(req,res)=>res.json(db.prepare('SELECT * FROM modules ORDER BY created_at,id').all().map(publicModule)));
   app.post('/api/modules',admin,(req,res)=>{
     const {name,fields}=req.body;if(typeof name!=='string'||!name.trim()||name.length>30)throw fail('模块名称需要1～30个字');
@@ -353,7 +353,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
         }
         return candidates;
       };
-      let candidates;
+      let candidates, crossCheck;
       try {
         candidates = await searchLibraries(original);
       } catch (error) {
@@ -361,6 +361,16 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
         // A second, in-memory image can suppress fine print dots and low contrast.
         const enhanced = await sharp(original).median(3).normalise().jpeg({ quality: 92 }).toBuffer();
         candidates = await searchLibraries(enhanced);
+        // An enhanced-only hit is weaker evidence. Compare a second version with
+        // the original detail retained, before presenting the lead for review.
+        const contrastOnly = await sharp(original).normalise().jpeg({ quality: 92 }).toBuffer();
+        if (enhanced.equals(contrastOnly)) throw fail('翻拍照片暂时无法可靠辨识，请框选完整头部或使用原始照片', 422);
+        try {
+          crossCheck = await searchLibraries(contrastOnly);
+        } catch (verificationError) {
+          if (!isNoFace(verificationError.code)) throw verificationError;
+          throw fail('翻拍照片暂时无法可靠辨识，请框选完整头部或使用原始照片', 422);
+        }
       }
       // Re-check live authorization after the network call; revoked libraries must not leak results.
       const account=db.prepare('SELECT role,status FROM users WHERE id=?').get(req.session.id);
@@ -371,8 +381,22 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
       for(const library of searched){const l=allowed.get(library.id);for(const p of db.prepare("SELECT * FROM people WHERE status='active' AND library_id=?").all(l.id)){
         people.set(p.id,{...publicPerson(p),libraryName:l.name,moduleId:l.module_id,moduleName:l.module_name,ownerName:l.display_name||l.username,fields:l.fields});
       }}
-      const unique=new Map();for(const c of candidates)if(!unique.has(c.PersonId)||c.Score>unique.get(c.PersonId).Score)unique.set(c.PersonId,c);
-      const result=selectMatches([...unique.values()],people,threshold,gap);audit(req.session.username,'search_all');
+      const rank = results => {
+        const unique = new Map();
+        for (const candidate of results) {
+          if (!unique.has(candidate.PersonId) || candidate.Score > unique.get(candidate.PersonId).Score) unique.set(candidate.PersonId, candidate);
+        }
+        return selectMatches([...unique.values()], people, threshold, gap);
+      };
+      let result = rank(candidates);
+      if (crossCheck) {
+        const verified = rank(crossCheck);
+        if (result.status !== 'candidate' || verified.status !== 'candidate' || result.matches[0].id !== verified.matches[0].id) {
+          throw fail('翻拍照片暂时无法可靠辨识，请框选完整头部或使用原始照片', 422);
+        }
+        result = { status: 'review', matches: [{ ...result.matches[0], score: Math.min(result.matches[0].score, verified.matches[0].score) }] };
+      }
+      audit(req.session.username,'search_all');
       const scopeChanged=searched.length!==initial.length||current.some(l=>l.activeCount>0&&!initial.some(old=>old.id===l.id));
       res.json({...result,processingMs:Date.now()-started,searchedLibraryCount:searched.length,searchedPersonCount:people.size,scopeChanged});
     } finally {searchBusy--;}
