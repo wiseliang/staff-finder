@@ -83,7 +83,11 @@ test('quality failure is not reported as an unknown person; search includes meas
  const f=await fixture(t);await f.enroll();const search=()=>{const fd=new FormData();fd.append('photo',new Blob([f.image],{type:'image/jpeg'}),'query.jpg');return {method:'POST',body:fd};};
  f.modes.badQuality=true;const bad=await f.request('/search',search());assert.equal(bad.status,422);assert.match((await bad.json()).error,/质量/);
  f.modes.badQuality=false;const ok=await f.request('/search',search()).then(r=>r.json());assert.equal(ok.status,'candidate');assert.equal(typeof ok.processingMs,'number');
- assert.equal(f.calls.filter(c=>c.method==='SearchPersons').length,2);assert.equal(f.calls.filter(c=>c.method==='DetectFace').length,1,'queries must not send photo twice');
+ const searches=f.calls.filter(c=>c.method==='SearchPersons');
+ assert.equal(searches.length,2);
+ assert(searches.every(({args})=>args.QualityControl===0&&args.MinFaceSize===34&&args.MaxFaceNum===2));
+ assert.equal(f.calls.find(c=>c.method==='CreatePerson').args.QualityControl,2,'enrollment retains its quality setting');
+ assert.equal(f.calls.filter(c=>c.method==='DetectFace').length,1,'queries must not send photo twice');
 });
 
 test('CSV exports have Chinese headers, escape formulas and quotes, and are administrator-only',async t=>{

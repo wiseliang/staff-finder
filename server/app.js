@@ -119,7 +119,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     catch(e){if(e.code!=='InvalidParameterValue.GroupIdNotExist'&&!String(e.code||'').startsWith('ResourceNotFound.')){db.prepare("UPDATE libraries SET state='error' WHERE id=?").run(l.id);throw e;}await provider.call('CreateGroup',{GroupId:l.group_id,GroupName:l.module_name+'-'+l.id.slice(-12),FaceModelVersion:'3.0'});}
     db.prepare("UPDATE libraries SET state='ready' WHERE id=?").run(l.id);
   }
-  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.0'}));
+  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.1'}));
   app.get('/api/modules',(req,res)=>res.json(db.prepare('SELECT * FROM modules ORDER BY created_at,id').all().map(publicModule)));
   app.post('/api/modules',admin,(req,res)=>{
     const {name,fields}=req.body;if(typeof name!=='string'||!name.trim()||name.length>30)throw fail('模块名称需要1～30个字');
@@ -334,9 +334,10 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     const started=Date.now(); searchBusy++;
     try {
       const b=await normalize(req.file),image=b.toString('base64'),candidates=[];
+      // Search uses the provider minimum size and no optional quality rejection. Enrollment uses its own quality setting.
       // Tencent supports at most 100 groups per call. A failure aborts the whole search rather than reporting a partial "no match".
       for(let index=0;index<initial.length;index+=100){
-        const r=await provider.call('SearchPersons',{GroupIds:initial.slice(index,index+100).map(l=>l.group_id),Image:image,MaxFaceNum:2,MaxPersonNum:10,MinFaceSize:80,QualityControl:qualityControl});
+        const r=await provider.call('SearchPersons',{GroupIds:initial.slice(index,index+100).map(l=>l.group_id),Image:image,MaxFaceNum:2,MaxPersonNum:10,MinFaceSize:34,QualityControl:0});
         if((r.Results?.length||0)>1)throw Object.assign(fail('检测到多张人脸，请先框选要查询的一人',400),{code:'MULTIPLE_FACES'});
         if(!r.Results?.length)throw Object.assign(fail('未检测到清晰人脸，请换一张照片或框选清晰的头部区域',400),{code:'NO_FACE'});
         if(r.Results[0].RetCode===-1601)throw fail('照片未通过质量检查，请改善光线、靠近人脸并避免遮挡后重试',422);
