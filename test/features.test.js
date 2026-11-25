@@ -11,7 +11,7 @@ import { describeCloudError } from '../server/cloud.js';
 async function fixture(t){
  const dataDir=mkdtempSync(path.join(tmpdir(),'staff-features-'));
  const remote=new Map(),calls=[];let serial=0;
- const modes={fail:'',badQuality:false,scores:[],rejectExtra:false,rejectPrimary:false};
+ const modes={fail:'',badQuality:false,noFaceResponses:[],scores:[],rejectExtra:false,rejectPrimary:false};
  const provider={ready:true,group:'test',async call(method,args){
   calls.push({method,args});
   if(modes.fail===method){modes.fail='';throw Object.assign(new Error('测试网络失败'),{status:502,code:'ClientError.RequestTimeout'});}
@@ -21,7 +21,12 @@ async function fixture(t){
   if(method==='CreateFace'){if(modes.rejectExtra){modes.rejectExtra=false;return {SucFaceNum:0,SucFaceIds:[],RetCode:[-1601]};}const id='face-'+(++serial);remote.get(args.PersonId).push(id);return {SucFaceNum:1,SucFaceIds:[id],RetCode:[0]};}
   if(method==='DeleteFace'){const current=remote.get(args.PersonId)||[];remote.set(args.PersonId,current.filter(id=>!args.FaceIds.includes(id)));return {SucDeletedNum:args.FaceIds.length,SucFaceIds:args.FaceIds};}
   if(method==='DeletePerson'){if(!remote.has(args.PersonId))throw Object.assign(new Error('不存在'),{status:502,code:'InvalidParameterValue.PersonIdNotExist'});remote.delete(args.PersonId);return {};}
-  if(method==='SearchPersons')return {Results:[{RetCode:modes.badQuality?-1601:0,Candidates:[...remote.keys()].map(id=>({PersonId:id,Score:96}))}]};
+  if(method==='SearchPersons'){
+   const outcome=modes.noFaceResponses.shift();
+   if(outcome==='provider')throw Object.assign(new Error('测试没有检测到人脸'),{status:422,code:'FailedOperation.ImageNoFace'});
+   if(outcome==='empty')return {Results:[]};
+   return {Results:[{RetCode:modes.badQuality?-1601:0,Candidates:[...remote.keys()].map(id=>({PersonId:id,Score:96}))}]};
+  }
   throw new Error('Unexpected method '+method);
  }};
  const{app,db}=createApp({provider,dataDir,env:{ADMIN_PASSWORD:'feature-admin-password',VIEWER_PASSWORD:'feature-viewer-password',PHOTO_KEY:'cc'.repeat(32),COOKIE_SECURE:'false'}});
@@ -118,4 +123,23 @@ test('best-quality image is primary; a rejected extra does not block a valid per
 });
 test('rejecting every primary keeps record pending instead of disabling quality checks',async t=>{
  const f=await fixture(t);f.modes.rejectPrimary=true;const created=await f.enroll(2);assert.equal(created.r.status,422);assert.match(created.error,/所有照片/);assert.equal(f.db.prepare('SELECT status FROM people').get().status,'pending');assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM photos WHERE face_id IS NOT NULL').get().n,0);
+});
+
+
+test('no face retries exactly once with an enhanced image, without face preflight',async t=>{
+ const f=await fixture(t);await f.enroll();
+ const search=()=>{const fd=new FormData();fd.append('photo',new Blob([f.image],{type:'image/jpeg'}),'query.jpg');return f.request('/search',{method:'POST',body:fd});};
+ f.modes.noFaceResponses.push('provider');
+ assert.equal((await (await search()).json()).status,'candidate');
+ const first=f.calls.filter(c=>c.method==='SearchPersons');
+ assert.equal(first.length,2);
+ assert.notEqual(first[0].args.Image,first[1].args.Image);
+ assert.deepEqual(first[0].args.GroupIds,first[1].args.GroupIds);
+ assert.equal(first[1].args.QualityControl,0);
+ f.modes.noFaceResponses.push('empty','empty');
+ const empty=await search();
+ assert.equal(empty.status,400);
+ assert.equal((await empty.json()).code,'NO_FACE');
+ assert.equal(f.calls.filter(c=>c.method==='SearchPersons').length,4);
+ assert.equal(f.calls.filter(c=>c.method==='DetectFace').length,1);
 });

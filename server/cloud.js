@@ -1,11 +1,13 @@
 import sdk from 'tencentcloud-sdk-nodejs-iai';
 
+export const isNoFace = code => code === 'NO_FACE' || /NoFace/.test(code || '');
+
 export function describeCloudError(code = '') {
   if (/AuthFailure/.test(code)) return '腾讯云凭证验证失败，请管理员检查服务配置。';
   if (/UnauthorizedOperation/.test(code)) return '腾讯云接口权限不足，请管理员检查账号授权。';
   if (/InArrears|ResourceUnavailable/.test(code)) return '腾讯云服务暂不可用，请管理员检查服务开通状态与余额。';
   if (/GroupIdNotExist|GroupNotExist/.test(code)) return '云端人员库不存在，请管理员检查服务配置。';
-  if (/NoFace|ImageNoFace|NoFaceInPhoto/.test(code)) return '没有检测到清晰人脸，请换一张正面、光线均匀的单人照片。';
+  if (isNoFace(code)) return '没有检测到清晰人脸，请换一张正面、光线均匀的单人照片。';
   if (/Quality/.test(code)) return '照片未通过质量检查，请改善光线、避免遮挡后重试。';
   if (/ImageDecode|ImageFormat|ImageSize/.test(code)) return '云端无法读取照片，请换一张 JPG 或 PNG 照片。';
   if (/LimitExceeded|RequestLimitExceeded/.test(code)) return '云端处理繁忙或调用受限，请稍后重试。';

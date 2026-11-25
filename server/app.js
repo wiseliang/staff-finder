@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
 import path from 'node:path';
-import { cloudProvider } from './cloud.js';
+import { cloudProvider, isNoFace } from './cloud.js';
 import { serverImportSource } from './server-import.js';
 import { registerImportJobs } from './import-jobs.js';
 import { quotaReader } from './quota.js';
@@ -119,7 +119,7 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     catch(e){if(e.code!=='InvalidParameterValue.GroupIdNotExist'&&!String(e.code||'').startsWith('ResourceNotFound.')){db.prepare("UPDATE libraries SET state='error' WHERE id=?").run(l.id);throw e;}await provider.call('CreateGroup',{GroupId:l.group_id,GroupName:l.module_name+'-'+l.id.slice(-12),FaceModelVersion:'3.0'});}
     db.prepare("UPDATE libraries SET state='ready' WHERE id=?").run(l.id);
   }
-  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.1'}));
+  app.get('/api/health',(req,res)=>res.json({ok:true,version:'3.4.2'}));
   app.get('/api/modules',(req,res)=>res.json(db.prepare('SELECT * FROM modules ORDER BY created_at,id').all().map(publicModule)));
   app.post('/api/modules',admin,(req,res)=>{
     const {name,fields}=req.body;if(typeof name!=='string'||!name.trim()||name.length>30)throw fail('模块名称需要1～30个字');
@@ -333,16 +333,34 @@ export function createApp({ env = process.env, provider = cloudProvider(env), da
     if(searchBusy>=2)throw fail('正在处理其他查询，请稍后再试',429);
     const started=Date.now(); searchBusy++;
     try {
-      const b=await normalize(req.file),image=b.toString('base64'),candidates=[];
-      // Search uses the provider minimum size and no optional quality rejection. Enrollment uses its own quality setting.
-      // Tencent supports at most 100 groups per call. A failure aborts the whole search rather than reporting a partial "no match".
-      for(let index=0;index<initial.length;index+=100){
-        const r=await provider.call('SearchPersons',{GroupIds:initial.slice(index,index+100).map(l=>l.group_id),Image:image,MaxFaceNum:2,MaxPersonNum:10,MinFaceSize:34,QualityControl:0});
-        if((r.Results?.length||0)>1)throw Object.assign(fail('检测到多张人脸，请先框选要查询的一人',400),{code:'MULTIPLE_FACES'});
-        if(!r.Results?.length)throw Object.assign(fail('未检测到清晰人脸，请换一张照片或框选清晰的头部区域',400),{code:'NO_FACE'});
-        if(r.Results[0].RetCode===-1601)throw fail('照片未通过质量检查，请改善光线、靠近人脸并避免遮挡后重试',422);
-        if(r.Results[0].RetCode&&r.Results[0].RetCode!==0)throw fail('照片暂时无法识别，请换一张清晰的正面照',422);
-        candidates.push(...(r.Results[0].Candidates||[]));
+      const original = await normalize(req.file);
+      const searchLibraries = async buffer => {
+        const image = buffer.toString('base64');
+        const candidates = [];
+        // Tencent accepts at most 100 groups per search.
+        for (let index = 0; index < initial.length; index += 100) {
+          const result = await provider.call('SearchPersons', {
+            GroupIds: initial.slice(index, index + 100).map(library => library.group_id),
+            Image: image, MaxFaceNum: 2, MaxPersonNum: 10, MinFaceSize: 34, QualityControl: 0,
+          });
+          const faces = result.Results || [];
+          if (faces.length > 1) throw Object.assign(fail('检测到多张人脸，请先框选要查询的一人', 400), { code: 'MULTIPLE_FACES' });
+          if (!faces.length) throw Object.assign(fail('未检测到清晰人脸，请换一张照片或框选清晰的头部区域', 400), { code: 'NO_FACE' });
+          const face = faces[0];
+          if (face.RetCode === -1601) throw fail('照片未通过质量检查，请改善光线、靠近人脸并避免遮挡后重试', 422);
+          if (face.RetCode && face.RetCode !== 0) throw fail('照片暂时无法识别，请换一张清晰的正面照', 422);
+          candidates.push(...(face.Candidates || []));
+        }
+        return candidates;
+      };
+      let candidates;
+      try {
+        candidates = await searchLibraries(original);
+      } catch (error) {
+        if (!isNoFace(error.code)) throw error;
+        // A second, in-memory image can suppress fine print dots and low contrast.
+        const enhanced = await sharp(original).median(3).normalise().jpeg({ quality: 92 }).toBuffer();
+        candidates = await searchLibraries(enhanced);
       }
       // Re-check live authorization after the network call; revoked libraries must not leak results.
       const account=db.prepare('SELECT role,status FROM users WHERE id=?').get(req.session.id);
