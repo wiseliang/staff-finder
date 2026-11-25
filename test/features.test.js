@@ -25,6 +25,7 @@ async function fixture(t){
    const outcome=modes.noFaceResponses.shift();
    if(outcome==='provider')throw Object.assign(new Error('测试没有检测到人脸'),{status:422,code:'FailedOperation.ImageNoFace'});
    if(outcome==='empty')return {Results:[]};
+   if(Array.isArray(outcome))return {Results:[{RetCode:0,Candidates:outcome}]};
    return {Results:[{RetCode:modes.badQuality?-1601:0,Candidates:[...remote.keys()].map(id=>({PersonId:id,Score:96}))}]};
   }
   throw new Error('Unexpected method '+method);
@@ -126,20 +127,35 @@ test('rejecting every primary keeps record pending instead of disabling quality 
 });
 
 
-test('no face retries exactly once with an enhanced image, without face preflight',async t=>{
- const f=await fixture(t);await f.enroll();
- const search=()=>{const fd=new FormData();fd.append('photo',new Blob([f.image],{type:'image/jpeg'}),'query.jpg');return f.request('/search',{method:'POST',body:fd});};
- f.modes.noFaceResponses.push('provider');
- assert.equal((await (await search()).json()).status,'candidate');
- const first=f.calls.filter(c=>c.method==='SearchPersons');
- assert.equal(first.length,2);
- assert.notEqual(first[0].args.Image,first[1].args.Image);
- assert.deepEqual(first[0].args.GroupIds,first[1].args.GroupIds);
- assert.equal(first[1].args.QualityControl,0);
+test('enhanced-only results need the same clear lead and require manual review',async t=>{
+ const f=await fixture(t);
+ const first=await f.enroll(),second=await f.enroll(1,'F002');
+ assert.equal(first.r.status,201);assert.equal(second.r.status,201);
+ const dots=Buffer.from(Array.from({length:80*80},(_,i)=>((i%80+Math.floor(i/80))%2?235:50)+Math.floor(i/800)));
+ const photo=await sharp(dots,{raw:{width:80,height:80,channels:1}}).jpeg().toBuffer();
+ const search=()=>{
+  const fd=new FormData();
+  fd.append('photo',new Blob([photo],{type:'image/jpeg'}),'query.jpg');
+  return f.request('/search',{method:'POST',body:fd});
+ };
+ const a=[{PersonId:first.id,Score:96},{PersonId:second.id,Score:80}];
+ const b=[{PersonId:second.id,Score:97},{PersonId:first.id,Score:80}];
+ f.modes.noFaceResponses.push('provider',a,a);
+ const agreement=await search();
+ assert.equal(agreement.status,200);
+ const match=await agreement.json();
+ assert.equal(match.status,'review');assert.deepEqual(match.matches.map(person=>person.id),[first.id]);
+ const calls=f.calls.filter(call=>call.method==='SearchPersons');
+ assert.equal(calls.length,3);
+ assert.equal(new Set(calls.map(call=>call.args.Image)).size,3);
+ assert(calls.every(call=>call.args.QualityControl===0));
+ f.modes.noFaceResponses.push('empty',a,b);
+ const disagreement=await search();
+ assert.equal(disagreement.status,422);
+ assert.match((await disagreement.json()).error,/无法可靠辨识/);
  f.modes.noFaceResponses.push('empty','empty');
  const empty=await search();
- assert.equal(empty.status,400);
- assert.equal((await empty.json()).code,'NO_FACE');
- assert.equal(f.calls.filter(c=>c.method==='SearchPersons').length,4);
- assert.equal(f.calls.filter(c=>c.method==='DetectFace').length,1);
+ assert.equal(empty.status,400);assert.equal((await empty.json()).code,'NO_FACE');
+ assert.equal(f.calls.filter(call=>call.method==='SearchPersons').length,8);
+ assert.equal(f.calls.filter(call=>call.method==='DetectFace').length,2);
 });
